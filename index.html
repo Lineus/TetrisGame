@@ -1,505 +1,111 @@
 <!DOCTYPE html>
 <html lang="zh-CN">
 <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>俄罗斯方块</title>
-    <style>
-        /* 全局重置 + 优雅深色背景 */
-        * {
-            margin: 0;
-            padding: 0;
-            box-sizing: border-box;
-        }
-        body {
-            background: #0f0e1a;
-            display: flex;
-            justify-content: center;
-            align-items: center;
-            min-height: 100vh;
-            font-family: system-ui, 'Segoe UI', Roboto, sans-serif;
-        }
-        #game {
-            border-radius: 16px;
-            overflow: hidden;
-            box-shadow: 0 20px 40px rgba(0, 0, 0, 0.7);
-            background: #16213e;
-            /* 让 canvas 自适应，但保持宽高比 */
-            display: flex;
-            justify-content: center;
-            align-items: center;
-        }
-        /* Phaser 内部 canvas 会由 scale 自动适配，这里仅作容器装饰 */
-    </style>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description" content="零外部依赖、极简黑白橙风格的俄罗斯方块，支持 7-Bag 随机、暂存 Hold、3 格预览、锁定延迟与触控操作。" />
+  <title>俄罗斯方块 · Linus</title>
+  <script>
+    try {
+      if (localStorage.getItem('theme') === 'light') {
+        document.documentElement.dataset.theme = 'light';
+      }
+    } catch {
+      // 存储不可用时使用默认深色主题
+    }
+  </script>
+  <link rel="stylesheet" href="style.css" />
 </head>
 <body>
+  <main class="shell">
+    <header class="topbar">
+      <a class="back-link" href="https://Lineus.github.io/#games">← 返回主页</a>
+      <div class="topbar-actions">
+        <button class="ctrl-btn" id="soundToggle" type="button" aria-pressed="true">音效：开</button>
+        <button class="ctrl-btn" id="themeToggle" type="button">浅色模式</button>
+      </div>
+    </header>
 
-    <div id="game"></div>
+    <section class="game-card">
+      <div class="card-head">
+        <div>
+          <p class="kicker">ARCADE</p>
+          <h1>俄罗斯方块</h1>
+        </div>
+        <div class="head-actions">
+          <button class="ctrl-btn" id="pauseBtn" type="button" disabled>暂停</button>
+          <button class="ctrl-btn ctrl-btn--primary" id="restartBtn" type="button">重新开始</button>
+        </div>
+      </div>
 
-    <!-- ========== 使用 CDN 加载 Phaser ========== -->
-    <script src="https://cdn.jsdelivr.net/npm/phaser@3.70.0/dist/phaser.min.js">
-    </script>
+      <div class="arena">
+        <div class="board-wrap">
+          <canvas id="boardCanvas" width="300" height="600" aria-label="俄罗斯方块棋盘"></canvas>
+          <div class="stage-overlay" id="stageOverlay">
+            <p class="overlay-title" id="overlayTitle">准备开始</p>
+            <p class="overlay-sub" id="overlaySub">按 Enter 开始 · 方向键移动与旋转 · 空格硬降</p>
+            <button class="ctrl-btn ctrl-btn--primary" id="overlayAction" type="button">开始游戏</button>
+          </div>
+        </div>
 
-    <!-- ========== 游戏逻辑（原 game.js 完整内联） ========== -->
-    <script>
-        // ============================================================
-        //  constants
-        // ============================================================
-        const CELL = 30;
-        const COLS = 10;
-        const ROWS = 20;
-        const BOARD_X = 40;
-        const BOARD_Y = 20;
+        <aside class="side-panel">
+          <div class="panel-grid">
+            <div class="panel-box">
+              <p class="box-label">暂存 (C)</p>
+              <canvas id="holdCanvas" width="112" height="72" aria-label="暂存方块"></canvas>
+            </div>
+            <div class="panel-box">
+              <p class="box-label">下一个</p>
+              <canvas id="nextCanvas" width="112" height="212" aria-label="后续方块预览"></canvas>
+            </div>
+          </div>
 
-        const COLORS = [
-            0x00f0f0, 0xf0f000, 0xa000f0,
-            0x00f000, 0xf00000, 0x0000f0, 0xf0a000
-        ];
+          <dl class="metrics" aria-live="polite">
+            <div class="metric-row">
+              <dt>分数</dt>
+              <dd id="score">0</dd>
+            </div>
+            <div class="metric-row">
+              <dt>最高分</dt>
+              <dd class="is-accent" id="bestScore">0</dd>
+            </div>
+            <div class="metric-row">
+              <dt>消行</dt>
+              <dd id="lines">0</dd>
+            </div>
+            <div class="metric-row">
+              <dt>等级</dt>
+              <dd id="level">1</dd>
+            </div>
+          </dl>
 
-        // I, O, T, S, Z, J, L
-        const SHAPES = [
-            [
-                [0, 0, 0, 0],
-                [1, 1, 1, 1],
-                [0, 0, 0, 0],
-                [0, 0, 0, 0]
-            ],
-            [
-                [1, 1],
-                [1, 1]
-            ],
-            [
-                [0, 1, 0],
-                [1, 1, 1],
-                [0, 0, 0]
-            ],
-            [
-                [0, 1, 1],
-                [1, 1, 0],
-                [0, 0, 0]
-            ],
-            [
-                [1, 1, 0],
-                [0, 1, 1],
-                [0, 0, 0]
-            ],
-            [
-                [1, 0, 0],
-                [1, 1, 1],
-                [0, 0, 0]
-            ],
-            [
-                [0, 0, 1],
-                [1, 1, 1],
-                [0, 0, 0]
-            ],
-        ];
+          <p class="combo-banner" id="comboBanner" aria-live="polite"></p>
 
-        const LINE_SCORES = [0, 100, 300, 500, 800];
-        const HOLD_DELAY = 0.18; // seconds before key repeat starts
-        const HOLD_REPEAT = 0.06; // seconds between repeats
-        const SOFT_INTERVAL = 0.05;
+          <div class="keys-guide">
+            <p class="box-label">快捷键</p>
+            <ul>
+              <li><span>← / →</span><span>左右移动</span></li>
+              <li><span>↑ / X / Z</span><span>顺 / 逆旋转</span></li>
+              <li><span>↓</span><span>加速软降</span></li>
+              <li><span>Space</span><span>瞬间硬降</span></li>
+              <li><span>C / Shift</span><span>暂存方块</span></li>
+              <li><span>P / R</span><span>暂停 / 重开</span></li>
+            </ul>
+          </div>
+        </aside>
+      </div>
 
-        // ============================================================
-        //  rotateCW
-        // ============================================================
-        function rotateCW(m) {
-            const n = m.length;
-            const out = Array.from({ length: n }, () => Array(n).fill(0));
-            for (let r = 0; r < n; r++) {
-                for (let c = 0; c < n; c++) {
-                    out[c][n - 1 - r] = m[r][c];
-                }
-            }
-            return out;
-        }
+      <div class="touch-controls" aria-label="移动端触控键">
+        <button type="button" class="touch-btn" data-action="left">←</button>
+        <button type="button" class="touch-btn" data-action="rotate">旋转</button>
+        <button type="button" class="touch-btn" data-action="right">→</button>
+        <button type="button" class="touch-btn" data-action="hold">暂存</button>
+        <button type="button" class="touch-btn" data-action="soft">下移</button>
+        <button type="button" class="touch-btn touch-btn--accent" data-action="hard">硬降</button>
+      </div>
+    </section>
+  </main>
 
-        // ============================================================
-        //  GameScene
-        // ============================================================
-        class GameScene extends Phaser.Scene {
-            constructor() {
-                super('game');
-            }
-
-            create() {
-                // ---- board ----
-                this.board = Array.from({ length: ROWS }, () => Array(COLS).fill(-1));
-                this.score = 0;
-                this.lines = 0;
-                this.state = 'playing';
-                this.leftHold = 0;
-                this.rightHold = 0;
-                this.leftRepeat = 0;
-                this.rightRepeat = 0;
-                this.softTimer = 0;
-                this.nextIdx = Phaser.Math.Between(0, SHAPES.length - 1);
-
-                this.boardGfx = this.add.graphics();
-                this.previewGfx = this.add.graphics();
-
-                // ---- UI ----
-                const panelX = BOARD_X + COLS * CELL + 60;
-                this.add.text(panelX, BOARD_Y, '下一个', { fontSize: '20px', color: '#ffffff' });
-                this.scoreText = this.add.text(panelX, 210, '', { fontSize: '20px', color: '#ffffff' });
-                this.linesText = this.add.text(panelX, 245, '', { fontSize: '20px', color: '#ffffff' });
-                this.levelText = this.add.text(panelX, 280, '', { fontSize: '20px', color: '#ffffff' });
-                this.add.text(panelX, 340,
-                    '← → 移动\n↑ 旋转\n↓ 加速\n空格 硬降\nP 暂停', {
-                        fontSize: '16px',
-                        color: '#888888'
-                    });
-
-                this.overlayText = this.add.text(190, 320, '', {
-                    fontSize: '36px',
-                    color: '#ffffff',
-                    align: 'center',
-                    backgroundColor: '#00000088',
-                    padding: { x: 16, y: 12 },
-                }).setOrigin(0.5).setVisible(false);
-
-                // ---- keyboard ----
-                this.cursors = this.input.keyboard.createCursorKeys();
-                const onKey = (name, fn) => {
-                    this.input.keyboard.on(name, (event) => {
-                        if (!event.repeat) fn();
-                    });
-                };
-                onKey('keydown-LEFT', () => this.movePiece(-1));
-                onKey('keydown-RIGHT', () => this.movePiece(1));
-                onKey('keydown-UP', () => this.rotatePiece());
-                onKey('keydown-SPACE', () => this.hardDrop());
-                onKey('keydown-DOWN', () => this.softDrop());
-                onKey('keydown-P', () => this.togglePause());
-                this.input.keyboard.on('keydown-R', (event) => {
-                    if (!event.repeat && this.state === 'over') this.scene.restart();
-                });
-
-                // ---- timer ----
-                this.dropTimer = this.time.addEvent({
-                    delay: this.dropDelay(),
-                    loop: true,
-                    callback: () => this.drop(),
-                });
-
-                // ---- first piece ----
-                this.spawnPiece();
-            }
-
-            update(time, delta) {
-                if (this.state !== 'playing') return;
-                const dt = delta / 1000;
-
-                // left repeat
-                if (this.cursors.left.isDown) {
-                    this.leftHold += dt;
-                    if (this.leftHold > HOLD_DELAY) {
-                        this.leftRepeat -= dt;
-                        if (this.leftRepeat <= 0) {
-                            this.movePiece(-1);
-                            this.leftRepeat = HOLD_REPEAT;
-                        }
-                    }
-                } else {
-                    this.leftHold = 0;
-                }
-
-                // right repeat
-                if (this.cursors.right.isDown) {
-                    this.rightHold += dt;
-                    if (this.rightHold > HOLD_DELAY) {
-                        this.rightRepeat -= dt;
-                        if (this.rightRepeat <= 0) {
-                            this.movePiece(1);
-                            this.rightRepeat = HOLD_REPEAT;
-                        }
-                    }
-                } else {
-                    this.rightHold = 0;
-                }
-
-                // soft drop (down)
-                if (this.cursors.down.isDown) {
-                    this.softTimer -= dt;
-                    if (this.softTimer <= 0) {
-                        this.softDrop();
-                        this.softTimer = SOFT_INTERVAL;
-                    }
-                }
-
-                this.draw();
-            }
-
-            // ---------- 碰撞检测 ----------
-            canPlace(shape, px, py) {
-                for (let r = 0; r < shape.length; r++) {
-                    for (let c = 0; c < shape[r].length; c++) {
-                        if (!shape[r][c]) continue;
-                        const bx = px + c;
-                        const by = py + r;
-                        if (bx < 0 || bx >= COLS || by >= ROWS) return false;
-                        if (by >= 0 && this.board[by][bx] !== -1) return false;
-                    }
-                }
-                return true;
-            }
-
-            // ---------- 生成新方块 ----------
-            spawnPiece() {
-                const idx = this.nextIdx;
-                this.nextIdx = Phaser.Math.Between(0, SHAPES.length - 1);
-                const shape = SHAPES[idx];
-                this.piece = {
-                    idx,
-                    shape,
-                    x: Math.floor((COLS - shape[0].length) / 2),
-                    y: 0,
-                };
-                if (!this.canPlace(shape, this.piece.x, this.piece.y)) {
-                    this.gameOver();
-                }
-                this.drawPreview();
-            }
-
-            // ---------- 移动 / 旋转 ----------
-            movePiece(dx) {
-                if (this.state !== 'playing') return;
-                const { shape, x, y } = this.piece;
-                if (this.canPlace(shape, x + dx, y)) {
-                    this.piece.x += dx;
-                }
-            }
-
-            rotatePiece() {
-                if (this.state !== 'playing') return;
-                const rotated = rotateCW(this.piece.shape);
-                for (const kick of [0, -1, 1, -2, 2]) {
-                    if (this.canPlace(rotated, this.piece.x + kick, this.piece.y)) {
-                        this.piece.shape = rotated;
-                        this.piece.x += kick;
-                        return;
-                    }
-                }
-            }
-
-            // ---------- 下落 ----------
-            // 返回 true 表示成功下移一格
-            drop() {
-                if (this.state !== 'playing') return false;
-                const { shape, x, y } = this.piece;
-                if (this.canPlace(shape, x, y + 1)) {
-                    this.piece.y += 1;
-                    return true;
-                }
-                this.lockPiece();
-                return false;
-            }
-
-            softDrop() {
-                if (this.drop()) {
-                    this.score += 1;
-                    this.updatePanel();
-                }
-            }
-
-            hardDrop() {
-                if (this.state !== 'playing') return;
-                let dist = 0;
-                while (this.canPlace(this.piece.shape, this.piece.x, this.piece.y + 1)) {
-                    this.piece.y += 1;
-                    dist++;
-                }
-                this.score += dist * 2;
-                this.updatePanel();
-                this.lockPiece();
-            }
-
-            // ---------- 锁定 & 消行 ----------
-            lockPiece() {
-                const { shape, x, y, idx } = this.piece;
-                for (let r = 0; r < shape.length; r++) {
-                    for (let c = 0; c < shape[r].length; c++) {
-                        if (shape[r][c] && y + r >= 0) {
-                            this.board[y + r][x + c] = idx;
-                        }
-                    }
-                }
-                this.clearLines();
-                this.spawnPiece();
-            }
-
-            clearLines() {
-                let cleared = 0;
-                for (let r = ROWS - 1; r >= 0; r--) {
-                    if (this.board[r].every((v) => v !== -1)) {
-                        this.board.splice(r, 1);
-                        this.board.unshift(Array(COLS).fill(-1));
-                        cleared++;
-                        r++;
-                    }
-                }
-                if (cleared > 0) {
-                    this.lines += cleared;
-                    this.score += LINE_SCORES[cleared] * this.level();
-                    this.updatePanel();
-                    this.dropTimer.reset({
-                        delay: this.dropDelay(),
-                        loop: true,
-                        callback: () => this.drop(),
-                    });
-                }
-            }
-
-            // ---------- 等级 / 速度 ----------
-            level() {
-                return Math.floor(this.lines / 10) + 1;
-            }
-
-            dropDelay() {
-                return Math.max(1000 - (this.level() - 1) * 90, 120);
-            }
-
-            // ---------- 幽灵 ----------
-            ghostY() {
-                let gy = this.piece.y;
-                while (this.canPlace(this.piece.shape, this.piece.x, gy + 1)) gy++;
-                return gy;
-            }
-
-            // ---------- 暂停 ----------
-            togglePause() {
-                if (this.state === 'over') return;
-                if (this.state === 'playing') {
-                    this.state = 'paused';
-                    this.dropTimer.paused = true;
-                    this.overlayText.setText('已暂停').setVisible(true);
-                } else {
-                    this.state = 'playing';
-                    this.dropTimer.paused = false;
-                    this.overlayText.setVisible(false);
-                }
-            }
-
-            // ---------- 游戏结束 ----------
-            gameOver() {
-                this.state = 'over';
-                this.dropTimer.paused = true;
-                this.overlayText.setText('游戏结束\n按 R 重新开始').setVisible(true);
-            }
-
-            // ---------- 更新面板 ----------
-            updatePanel() {
-                this.scoreText.setText(`分数: ${this.score}`);
-                this.linesText.setText(`行数: ${this.lines}`);
-                this.levelText.setText(`等级: ${this.level()}`);
-            }
-
-            // ---------- 绘制预览 ----------
-            drawPreview() {
-                const g = this.previewGfx;
-                g.clear();
-                const boxSize = 96;
-                const cell = boxSize / 4;
-                const px = BOARD_X + COLS * CELL + 60;
-                const py = BOARD_Y + 40;
-                g.fillStyle(0x101820);
-                g.fillRect(px, py, boxSize, boxSize);
-                const shape = SHAPES[this.nextIdx];
-                const ox = (boxSize - shape[0].length * cell) / 2;
-                const oy = (boxSize - shape.length * cell) / 2;
-                g.fillStyle(COLORS[this.nextIdx]);
-                for (let r = 0; r < shape.length; r++) {
-                    for (let c = 0; c < shape[r].length; c++) {
-                        if (shape[r][c]) {
-                            g.fillRect(
-                                px + ox + c * cell + 1,
-                                py + oy + r * cell + 1,
-                                cell - 2,
-                                cell - 2
-                            );
-                        }
-                    }
-                }
-            }
-
-            // ---------- 绘制主画面 ----------
-            draw() {
-                const g = this.boardGfx;
-                g.clear();
-
-                // 背景
-                g.fillStyle(0x101820);
-                g.fillRect(BOARD_X, BOARD_Y, COLS * CELL, ROWS * CELL);
-
-                // 辅助绘制函数（支持透明度）
-                const drawPiece = (shape, x, y, color, alpha) => {
-                    g.fillStyle(color, alpha);
-                    for (let r = 0; r < shape.length; r++) {
-                        for (let c = 0; c < shape[r].length; c++) {
-                            if (shape[r][c] && y + r >= 0) {
-                                g.fillRect(
-                                    BOARD_X + (x + c) * CELL + 1,
-                                    BOARD_Y + (y + r) * CELL + 1,
-                                    CELL - 2,
-                                    CELL - 2
-                                );
-                            }
-                        }
-                    }
-                };
-
-                // 已固定的方块
-                for (let r = 0; r < ROWS; r++) {
-                    for (let c = 0; c < COLS; c++) {
-                        const v = this.board[r][c];
-                        if (v !== -1) {
-                            g.fillStyle(COLORS[v]);
-                            g.fillRect(
-                                BOARD_X + c * CELL + 1,
-                                BOARD_Y + r * CELL + 1,
-                                CELL - 2,
-                                CELL - 2
-                            );
-                        }
-                    }
-                }
-
-                // 幽灵 & 当前方块
-                if (this.state === 'playing' && this.piece) {
-                    const gy = this.ghostY();
-                    if (gy > this.piece.y) {
-                        drawPiece(this.piece.shape, this.piece.x, gy, COLORS[this.piece.idx], 0.25);
-                    }
-                    drawPiece(this.piece.shape, this.piece.x, this.piece.y, COLORS[this.piece.idx], 1);
-                }
-
-                // 边框
-                g.lineStyle(2, 0xffffff, 0.3);
-                g.strokeRect(BOARD_X, BOARD_Y, COLS * CELL, ROWS * CELL);
-            }
-        }
-
-        // ============================================================
-        //  Phaser 配置
-        // ============================================================
-        const config = {
-            type: Phaser.AUTO,
-            parent: 'game',
-            width: 560,
-            height: 640,
-            backgroundColor: '#16213e',
-            scale: {
-                mode: Phaser.Scale.FIT,
-                autoCenter: Phaser.Scale.CENTER_BOTH,
-            },
-            scene: [GameScene],
-        };
-
-        // ============================================================
-        //  启动游戏
-        // ============================================================
-        new Phaser.Game(config);
-    </script>
-
+  <script src="game.js"></script>
 </body>
 </html>
